@@ -1,10 +1,4 @@
-.git
-.gradle
-.idea
-**/build/tmp
-**/build/classes
-**/build/resources
-**/src
-docs
-load-test
-node_modules
+# 화이트리스트: docker/service.Dockerfile 은 `COPY ${MODULE}/build/libs/*.jar` 만 쓴다 (호스트에서 ./gradlew bootJar 선행).
+# 그 외는 빌드 컨텍스트로 보내지 않는다 (.env·소스·문서·결과 파일 유출과 컨텍스트 비대화 방지)
+*
+!*/build/libs/*.jar

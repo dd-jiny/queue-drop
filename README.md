@@ -89,8 +89,8 @@ Java 21 · Spring Boot 4.1.2 · Spring Cloud 2025.1.4 (Gateway) · Spring Data J
 # 1) 인프라만 (PostgreSQL 5432, Redis 6379, Kafka 9092, Kafka UI 8090) — 서비스는 IDE 에서 실행
 docker compose up -d
 
-# 2) 서비스 7개까지 컨테이너로
-export JWT_SECRET=$(openssl rand -base64 48)
+# 2) 서비스 7개까지 컨테이너로 — JWT_SECRET·ADMIN_PASSWORD 는 필수 (기본값 없음)
+cp .env.example .env                  # JWT_SECRET(openssl rand -base64 48), ADMIN_PASSWORD(8자 이상) 를 채운다
 ./gradlew clean bootJar
 scripts/loadtest-up.sh --build        # 인프라 + 서비스 기동, healthy·포트 비노출·헤더 위조 차단 점검
 
@@ -101,11 +101,12 @@ docker compose --profile demo up -d demo
 # 4) 모니터링 → Grafana http://localhost:3000 (대시보드 "queue-drop 부하 테스트"), Prometheus :9090
 docker compose --profile monitoring up -d
 
-# 정리 (서비스 이름을 빼면 인프라까지 멈춘다)
-docker compose --profile app --profile demo --profile monitoring stop
+# 정리 — 모든 프로필의 컨테이너 제거 (-v 를 붙이면 DB·Redis·Prometheus 볼륨까지 삭제)
+docker compose --profile '*' down        # 또는 docker compose --profile '*' down -v
 ```
 
-- 관리자 계정 기본값: `admin@queuedrop.test` / `Admin!2345` (`ADMIN_EMAIL`, `ADMIN_PASSWORD` 로 변경)
+- 환경변수는 `.env` 로 관리한다 (`.env.example` 에 전체 목록·기본값). 호스트 포트는 모두 `127.0.0.1` 에만 바인딩된다
+- 관리자 계정: 이메일 기본값 `admin@queuedrop.test` (`ADMIN_EMAIL`), 비밀번호는 `.env` 의 `ADMIN_PASSWORD` (필수). k6 는 같은 값을 `-e ADMIN_PASSWORD=...` 또는 환경변수로 받는다
 - 주요 튜닝값(환경변수): `QUEUE_ADMISSION_BATCH_SIZE`(100), `QUEUE_ADMISSION_INTERVAL_MS`(1000), `QUEUE_ADMISSION_TOKEN_TTL_SECONDS`(300), `ENTRY_DRAW_INTERVAL_MS`(5000), `GATEWAY_POOL_MAX_CONNECTIONS`(200)
 
 ### 테스트
@@ -149,7 +150,7 @@ scripts/kafka-lag.sh                  # 컨슈머 lag
 | 쿠폰 3,000명 / 500장 + 중복 버스트 | 정확히 500장, 200명 × 5회 동시 요청에도 1인 1장, 발급 p99 **153~204ms** |
 | Redis 재시작 | 재시작 후 응모·발급 상태 유지 (재검증 PASS) |
 | 확대: 드로우 10,000~20,000명 | 정합성 PASS, 10,000명 응모 p99 30ms |
-| 확대: 쿠폰 10,000~14,000 동시 | 정합성 PASS, p99 0.7~1.2s — 단일 인스턴스 처리량 상한 (백로그 E-56) |
+| 확대: 쿠폰 사용자 10,000~14,000명 (동시 요청 11,000~15,000) | 정합성 PASS, p99 0.7~1.2s — 단일 인스턴스 처리량 상한 (백로그 E-56) |
 
 측정으로 찾아 고친 병목: gateway 업스트림 연결 폭주로 인한 연결 리셋(P1), gateway·서비스 컨테이너 OOM(P2·P4), 로그인이 BCrypt 동안 DB 커넥션 점유(P3).
 

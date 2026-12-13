@@ -146,5 +146,55 @@ class CouponQueryServiceTest {
             assertThat(result).isEmpty();
             assertThat(gate.remainingCalls()).isEmpty();
         }
-    }
+    
+        @Test
+        @DisplayName("[E-62] 이벤트명은 서로 다른 이벤트 id 로 한 번에 조회한다 — 쿠폰마다 단건 조회하지 않는다")
+        void eventNamesLoadedInOneBatch() {
+            // Given — 이벤트 2개, 쿠폰 3장 (사용자 2명 중 USER_ID 쿠폰 2장)
+            CouponEvent first = givenEvent("오픈 기념 쿠폰", 10);
+            CouponEvent second = givenEvent("주말 쿠폰", 10);
+            issuedRepository.saveIfAbsent(IssuedCoupon.issue(first.getId(), USER_ID, Instant.parse("2026-11-17T10:00:01Z")));
+            issuedRepository.saveIfAbsent(IssuedCoupon.issue(second.getId(), USER_ID, Instant.parse("2026-11-17T10:00:02Z")));
+
+            // When
+            List<MyCouponResult> result = service.myCoupons(USER_ID);
+
+            // Then
+            assertThat(result).extracting(MyCouponResult::eventName).containsExactly("주말 쿠폰", "오픈 기념 쿠폰");
+            assertThat(eventRepository.findAllByIdCalls()).hasSize(1);
+            assertThat(eventRepository.findAllByIdCalls().getFirst())
+                    .containsExactlyInAnyOrder(first.getId(), second.getId());
+            assertThat(eventRepository.findByIdCalls()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("[E-62] 이벤트가 없는(삭제 등) 쿠폰은 이벤트명 null 로 반환하고 다른 쿠폰은 그대로다")
+        void missingEventNameIsNull() {
+            // Given
+            CouponEvent existing = givenEvent("오픈 기념 쿠폰", 10);
+            long missingEventId = 999L;
+            Instant earlier = Instant.parse("2026-11-17T10:00:01Z");
+            Instant later = Instant.parse("2026-11-17T10:00:02Z");
+            issuedRepository.saveIfAbsent(IssuedCoupon.issue(existing.getId(), USER_ID, earlier));
+            issuedRepository.saveIfAbsent(IssuedCoupon.issue(missingEventId, USER_ID, later));
+
+            // When
+            List<MyCouponResult> result = service.myCoupons(USER_ID);
+
+            // Then
+            assertThat(result).containsExactly(
+                    new MyCouponResult(missingEventId, null, later),
+                    new MyCouponResult(existing.getId(), "오픈 기념 쿠폰", earlier));
+        }
+
+        @Test
+        @DisplayName("[E-62] 쿠폰이 없으면 이벤트 저장소를 조회하지 않는다")
+        void emptyDoesNotQueryEvents() {
+            // When
+            service.myCoupons(USER_ID);
+
+            // Then
+            assertThat(eventRepository.findAllByIdCalls()).isEmpty();
+        }
+}
 }

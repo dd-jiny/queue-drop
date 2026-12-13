@@ -7,6 +7,7 @@ import com.queuedrop.gateway.auth.JwtVerifier;
 import com.queuedrop.gateway.auth.PublicPathMatcher;
 import com.queuedrop.gateway.auth.VerifiedUser;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -20,6 +21,7 @@ import reactor.core.publisher.Mono;
  * 토큰 검증 → X-User-Id / X-User-Role 주입. 보호 경로는 실패 시 401.
  * 공개 경로는 토큰이 없거나 잘못돼도 익명으로 통과하고, 유효하면 헤더를 주입한다.
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
@@ -45,6 +47,11 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         try {
             user = verifier.verify(token);
         } catch (JwtVerificationException e) {
+            if (isPublic) {
+                // 공개 경로는 익명으로 통과시키되, 클라이언트 토큰 문제 추적용으로 남긴다 (E-23)
+                log.debug("공개 경로 토큰 검증 실패 — 익명 통과 path={} code={}",
+                        request.getPath().value(), e.errorCode().code());
+            }
             return isPublic ? chain.filter(exchange)
                             : errorWriter.write(exchange, e.errorCode());
         }

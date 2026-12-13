@@ -5,7 +5,7 @@ export const BASE_URL = __ENV.BASE_URL || 'http://gateway:8080';
 export const RESULTS_DIR = __ENV.RESULTS_DIR || '/results';
 export const USER_PASSWORD = __ENV.USER_PASSWORD || 'LoadTest!234';
 export const ADMIN_EMAIL = __ENV.ADMIN_EMAIL || 'admin@queuedrop.test';
-export const ADMIN_PASSWORD = __ENV.ADMIN_PASSWORD || 'Admin!2345';
+export const ADMIN_PASSWORD = __ENV.ADMIN_PASSWORD || '';   // 필수 (user-service 와 같은 값). 비면 관리자 로그인 실패로 setup 중단
 
 export const userEmail = (i) => `loadtest-${i}@queuedrop.test`;
 

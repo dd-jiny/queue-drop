@@ -1,8 +1,8 @@
 // 로그인 · 관리자 API · 대기 · 결과 요약 (phase-8 3.4)
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-// k6 v2.3·v2.4 에서 동작 확인 (2026-11-17). 네트워크가 막힌 환경이면 이 파일을 lib/ 로 내려받아 상대 경로로 바꾼다
-import { textSummary } from 'https://jslib.k6.io/k6-summary/0.1.0/index.js';
+// k6 v2.3·v2.4 에서 동작 확인 (2026-11-17). jslib k6-summary 0.1.0 을 vendor/ 에 내려받아 네트워크 없이 동작한다
+import { textSummary } from './vendor/k6-summary-0.1.0.js';
 import { BASE_URL, HEADERS, RESULTS_DIR, auth } from './config.js';
 
 export function login(email, password, tags = { name: 'login', phase: 'prepare' }) {

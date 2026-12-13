@@ -91,4 +91,36 @@ class CouponEventRepositoryImplTest {
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("ck_coupon_events_quantity");
     }
+
+    @Test
+    @DisplayName("[E-62] findAllById 는 여러 이벤트를 한 번에 읽고, 없는 id 는 결과에서 빠진다")
+    void findAllByIdSkipsMissing() {
+        // Given
+        long first = repository.save(CouponEvent.create("A", 1, START_AT, NOW)).getId();
+        long second = repository.save(CouponEvent.create("B", 2, START_AT, NOW)).getId();
+        long missing = Math.max(first, second) + 1_000;
+        entityManager.flush();
+        entityManager.clear();
+
+        // When
+        var found = repository.findAllById(java.util.List.of(first, second, missing));
+
+        // Then
+        assertThat(found).extracting(CouponEvent::getName).containsExactlyInAnyOrder("A", "B");
+    }
+
+    @Test
+    @DisplayName("[E-83] 이름 100자(VARCHAR(100) 경계)는 저장된다")
+    void saveNameOfMaxLength() {
+        // Given
+        String name = "가".repeat(100);
+
+        // When
+        long id = repository.save(CouponEvent.create(name, 1, START_AT, NOW)).getId();
+        entityManager.flush();
+        entityManager.clear();
+
+        // Then
+        assertThat(repository.findById(id).orElseThrow().getName()).isEqualTo(name);
+    }
 }

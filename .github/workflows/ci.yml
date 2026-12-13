@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4   # Gradle 캐시
+
+      # 단위·슬라이스·통합(Testcontainers — 러너의 Docker 사용)·ArchUnit
+      - name: Build
+        run: ./gradlew build
+
+      # compose 문법·보간 검증 (모든 프로필). 필수 변수는 더미 값
+      - name: Validate docker compose
+        env:
+          JWT_SECRET: ci-dummy-secret-at-least-32-bytes-long
+          ADMIN_PASSWORD: ci-dummy-password
+        run: docker compose --profile '*' config -q

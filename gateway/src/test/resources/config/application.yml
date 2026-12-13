@@ -1,0 +1,5 @@
+# 테스트 전용 JWT 비밀값. 운영 설정(application.yml)은 기본값 없이 JWT_SECRET 필수
+# (classpath:/config/application.yml 은 main 의 application.yml 을 가리지 않고 위에 덮어쓴다)
+queuedrop:
+  jwt:
+    secret: queue-drop-test-secret-key-0123456789-abcdefghij

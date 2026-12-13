@@ -9,5 +9,6 @@ public interface IssuedCouponRepository {
     /** UK(coupon_event_id, user_id) 충돌 시 저장하지 않고 false */
     boolean saveIfAbsent(IssuedCoupon coupon);
 
+    /** 최신 발급순 (issued_at DESC, id DESC) */
     List<IssuedCoupon> findByUserId(long userId);
 }

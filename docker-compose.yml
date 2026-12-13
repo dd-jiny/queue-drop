@@ -39,38 +39,49 @@ services:
   postgres:
     image: postgres:17
     container_name: queuedrop-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: queuedrop
       POSTGRES_PASSWORD: queuedrop
       POSTGRES_DB: queuedrop
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U queuedrop"]
       interval: 5s
+      timeout: 3s
       retries: 10
+      start_period: 10s
 
   redis:
     image: redis:7.4
     container_name: queuedrop-redis
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
+      timeout: 3s
       retries: 10
+      start_period: 5s
 
   kafka:
     image: apache/kafka:4.0.0
     container_name: queuedrop-kafka
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1536m      # 힙 1g + 페이지 캐시·메타스페이스 여유
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -84,10 +95,13 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms512m -Xmx1g}   # 이미지 기본(-Xmx1G -Xms1G)과 상한 동일, 초기값만 낮춤
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
       interval: 10s
+      timeout: 10s
       retries: 10
+      start_period: 20s
 
   kafka-init:
     image: apache/kafka:4.0.0
@@ -103,8 +117,9 @@ services:
   kafka-ui:
     image: provectuslabs/kafka-ui:v0.7.2
     container_name: queuedrop-kafka-ui
+    restart: unless-stopped
     ports:
-      - "8090:8080"
+      - "127.0.0.1:8090:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: queue-drop
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
@@ -118,7 +133,7 @@ services:
     build: { context: ., dockerfile: docker/service.Dockerfile, args: { MODULE: gateway } }
     container_name: queuedrop-gateway
     ports:
-      - "8080:8080"                         # 외부에 노출되는 유일한 애플리케이션 포트
+      - "127.0.0.1:8080:8080"               # 외부에 노출되는 유일한 애플리케이션 포트. 호스트 k6·시연은 localhost, 컨테이너 k6·demo 는 gateway:8080 으로 접근
     deploy:                                 # (phase-8 #8 P2) 클라이언트 연결을 모두 받는 Netty 라 다이렉트 메모리를 따로 잡는다
       resources:
         limits:
@@ -154,7 +169,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}   # 필수. ":?" 는 프로필 무관하게 보간돼 인프라만 띄울 때도 실패하므로 쓰지 않는다. 비면 기동 시 WeakKeyException
       QUEUEDROP_JWT_ACCESS_TOKEN_TTL: ${QUEUEDROP_JWT_ACCESS_TOKEN_TTL:-2h}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@queuedrop.test}         # 1단계 관리자 계정 초기화 (확정)
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin!2345}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}   # 필수 (8자 이상). ADMIN_EMAIL 이 있는데 비면 user-service 기동 실패 (AdminAccountInitializer)
+      ADMIN_NICKNAME: ${ADMIN_NICKNAME:-admin}
     healthcheck:
       <<: *app-healthcheck
       test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"]
@@ -229,7 +245,7 @@ services:
   # 부하 발생기 (phase-8 3.4). 사용: docker compose --profile loadtest run --rm k6 run [-e K=V ...] /scripts/<script>.js
   # app 프로필 서비스가 먼저 떠 있어야 한다 (scripts/loadtest-up.sh). depends_on 은 두지 않는다 (run 마다 app 을 재기동하지 않게)
   k6:
-    image: grafana/k6:2.4.0                  # 2026-11-17 기준 최신 안정 태그 (스크립트는 로컬 k6 v2.3.0 에서도 동작 확인)
+    image: grafana/k6:2.4.0                  # 2026-11-17 기준 최신 안정 태그. 리포트 수치는 호스트 k6 v2.3.0 측정 (load-test-report 1장)
     profiles: ["loadtest"]
     # 이미지 기본 사용자는 k6(uid 12345). macOS Docker Desktop 은 바인드 마운트에 그대로 쓸 수 있지만,
     # Linux 에서 /results 쓰기가 막히면 K6_USER="$(id -u):$(id -g)" 로 호스트 사용자를 지정한다
@@ -238,7 +254,7 @@ services:
       BASE_URL: http://gateway:8080
       RESULTS_DIR: /results
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@queuedrop.test}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin!2345}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}   # user-service 와 같은 값 (필수)
     volumes:
       - ./load-test:/scripts:ro
       - ./docs/report/results:/results         # handleSummary 결과 JSON
@@ -251,13 +267,19 @@ services:
     container_name: queuedrop-demo
     profiles: ["demo"]
     ports:
-      - "8000:80"
+      - "127.0.0.1:8000:80"
     volumes:
       - ./demo:/usr/share/nginx/html:ro
       - ./infra/demo/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
-  # 모니터링 (phase-8 3.3, 선택). 사용: docker compose --profile monitoring up -d → Grafana http://localhost:3000 (익명 Viewer)
-  # app 프로필 서비스를 scrape 한다 (gateway 제외). 측정에 쓰는 자원이 같은 호스트를 공유하므로 보고서 환경에 기록한다
+  # 모니터링 (phase-8 3.3, 선택). 사용: docker compose --profile monitoring up -d → Grafana http://localhost:3000 (익명 Viewer, 127.0.0.1 바인딩)
+  # app 프로필 서비스를 scrape 한다 (gateway 는 prometheus 엔드포인트 비노출이라 제외).
+  # 모든 호스트 포트는 127.0.0.1 에만 바인딩한다 (같은 네트워크의 다른 기기에서 접근 불가). 측정에 쓰는 자원이 같은 호스트를 공유하므로 보고서 환경에 기록한다
   prometheus:
     image: prom/prometheus:v3.15.1
     container_name: queuedrop-prometheus
@@ -269,7 +291,13 @@ services:
       - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
 
   grafana:
     image: grafana/grafana:13.2.6
@@ -284,7 +312,13 @@ services:
       - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
     depends_on: [prometheus]
 
 volumes:

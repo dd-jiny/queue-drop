@@ -12,10 +12,12 @@ spring:
           # 서비스 Tomcat accept 큐(backlog)가 넘쳐 연결 리셋이 났다. FIXED 로 서비스(호스트)당 연결 수를 묶고
           # 초과 요청은 게이트웨이에서 대기시킨다 (대기 큐 무제한, acquire-timeout 초과 시 오류)
           httpclient:
+            connect-timeout: 1000                                      # ms (E-22). 서비스 다운 시 빠르게 실패
+            response-timeout: 10s                                      # (E-22) 업스트림 무응답에 무기한 묶이지 않게
             pool:
               type: FIXED
               max-connections: ${GATEWAY_POOL_MAX_CONNECTIONS:200}     # 서비스 Tomcat 스레드 수(기본 200)와 맞춤
-              acquire-timeout: ${GATEWAY_POOL_ACQUIRE_TIMEOUT_MS:30000}
+              acquire-timeout: ${GATEWAY_POOL_ACQUIRE_TIMEOUT_MS:5000}    # 초과 시 503 (E-72)
               max-idle-time: 30s                                       # Tomcat keep-alive 타임아웃(60s)보다 짧게 → 닫힌 연결 재사용 방지
           routes:
             - id: user-service
@@ -45,7 +47,7 @@ spring:
 
 queuedrop:
   jwt:
-    secret: ${JWT_SECRET:queue-drop-local-development-secret-key-0123456789}   # user-service 와 동일해야 함
+    secret: ${JWT_SECRET}   # 필수 (기본값 없음 — 미설정 시 기동 실패). user-service 와 동일해야 함
     issuer: queue-drop
   auth:
     public-paths:

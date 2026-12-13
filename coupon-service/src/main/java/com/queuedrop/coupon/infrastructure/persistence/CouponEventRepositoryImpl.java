@@ -2,6 +2,8 @@ package com.queuedrop.coupon.infrastructure.persistence;
 
 import com.queuedrop.coupon.domain.model.CouponEvent;
 import com.queuedrop.coupon.domain.repository.CouponEventRepository;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -23,5 +25,11 @@ public class CouponEventRepositoryImpl implements CouponEventRepository {
     @Transactional(readOnly = true)
     public Optional<CouponEvent> findById(long id) {
         return jpa.findById(id).map(CouponEventMapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CouponEvent> findAllById(Collection<Long> ids) {
+        return jpa.findAllById(ids).stream().map(CouponEventMapper::toDomain).toList();
     }
 }

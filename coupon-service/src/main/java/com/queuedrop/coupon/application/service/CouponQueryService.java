@@ -10,11 +10,9 @@ import com.queuedrop.coupon.domain.model.CouponEvent;
 import com.queuedrop.coupon.domain.model.IssuedCoupon;
 import com.queuedrop.coupon.domain.repository.CouponEventRepository;
 import com.queuedrop.coupon.domain.repository.IssuedCouponRepository;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,21 +39,19 @@ public class CouponQueryService {
                 remaining, event.getIssueStartAt());
     }
 
-    /** 내 쿠폰 목록, 최신 발급순 */
+    /** 내 쿠폰 목록, 최신 발급순 (저장소가 issued_at DESC, id DESC 로 반환). 이벤트명은 한 번에 조회한다 (E-62) */
     @Transactional(readOnly = true)
     public List<MyCouponResult> myCoupons(Long userId) {
         List<IssuedCoupon> coupons = issuedRepository.findByUserId(userId);
-        Map<Long, String> names = new HashMap<>();
+        if (coupons.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, String> names = eventRepository.findAllById(
+                        coupons.stream().map(IssuedCoupon::getCouponEventId).distinct().toList())
+                .stream()
+                .collect(Collectors.toMap(CouponEvent::getId, CouponEvent::getName));
         return coupons.stream()
-                .sorted(Comparator.comparing(IssuedCoupon::getIssuedAt).reversed())
-                .map(c -> new MyCouponResult(c.getCouponEventId(),
-                        names.computeIfAbsent(c.getCouponEventId(), this::eventName),
-                        c.getIssuedAt()))
+                .map(c -> new MyCouponResult(c.getCouponEventId(), names.get(c.getCouponEventId()), c.getIssuedAt()))
                 .toList();
-    }
-
-    private String eventName(Long couponEventId) {
-        Optional<CouponEvent> event = eventRepository.findById(couponEventId);
-        return event.map(CouponEvent::getName).orElse(null);
     }
 }

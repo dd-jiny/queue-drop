@@ -8,6 +8,9 @@ import lombok.Getter;
 @Getter
 public final class CouponEvent {
 
+    /** coupon_events.name VARCHAR(100) */
+    public static final int NAME_MAX_LENGTH = 100;
+
     private final Long id;             // 저장 전 null
     private final String name;
     private final int totalQuantity;
@@ -29,6 +32,9 @@ public final class CouponEvent {
         }
         if (name == null || name.isBlank()) {
             throw new DomainException("name is required");
+        }
+        if (name.length() > NAME_MAX_LENGTH) {
+            throw new DomainException("name must be <= " + NAME_MAX_LENGTH + " characters: " + name.length());
         }
         if (totalQuantity < 1) {
             throw new DomainException("totalQuantity must be >= 1: " + totalQuantity);

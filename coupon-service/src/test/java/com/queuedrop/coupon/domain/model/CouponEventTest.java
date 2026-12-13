@@ -106,4 +106,28 @@ class CouponEventTest {
         // When / Then
         assertThat(event.isStarted(START_AT.plusSeconds(3600))).isTrue();
     }
+
+    @Test
+    @DisplayName("[E-83] 이름 100자(경계, coupon_events.name VARCHAR(100))는 생성된다")
+    void nameOfMaxLengthIsAccepted() {
+        // Given
+        String name = "가".repeat(100);
+
+        // When
+        CouponEvent event = CouponEvent.create(name, 100, START_AT, NOW);
+
+        // Then
+        assertThat(event.getName()).hasSize(100);
+    }
+
+    @Test
+    @DisplayName("[E-83] 이름 101자면 DomainException — DB 저장 시 500 이 되지 않게 도메인에서 막는다")
+    void nameOverMaxLengthThrows() {
+        // Given
+        String name = "a".repeat(101);
+
+        // When / Then
+        assertThatThrownBy(() -> CouponEvent.create(name, 100, START_AT, NOW))
+                .isInstanceOf(DomainException.class);
+    }
 }

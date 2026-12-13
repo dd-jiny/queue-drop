@@ -5,7 +5,8 @@
  */
 'use strict';
 
-const ADMIN = { email: 'admin@queuedrop.test', password: 'Admin!2345' };
+// 관리자 비밀번호는 저장소에 두지 않는다 — .env 의 ADMIN_PASSWORD 를 입력받는다
+const ADMIN_EMAIL = 'admin@queuedrop.test';
 const TEST_PASSWORD = 'LoadTest!234';
 const testEmail = (n) => `loadtest-${n}@queuedrop.test`;
 const TOKEN_TTL_MS = 300 * 1000;   // 입장 토큰 TTL (QUEUE_ADMISSION_TOKEN_TTL_SECONDS 기본값). 응답에 없어 화면에서는 추정치로 표시
@@ -787,7 +788,12 @@ function tick() {
 // ---------- 이벤트 연결 ----------
 function bind() {
   $('login-form').addEventListener('submit', (e) => { e.preventDefault(); login($('login-email').value.trim(), $('login-password').value); });
-  $('btn-admin-login').addEventListener('click', () => login(ADMIN.email, ADMIN.password));
+  $('btn-admin-login').addEventListener('click', () => {
+    const pw = sessionStorage.getItem('adminPw') || window.prompt('관리자 비밀번호 (.env 의 ADMIN_PASSWORD)');
+    if (!pw) return;
+    sessionStorage.setItem('adminPw', pw);
+    login(ADMIN_EMAIL, pw);
+  });
   $('btn-quick-login').addEventListener('click', () => login(testEmail(Number($('quick-user-no').value) || 1), TEST_PASSWORD));
   $('btn-signup').addEventListener('click', async () => {
     const email = $('login-email').value.trim();
