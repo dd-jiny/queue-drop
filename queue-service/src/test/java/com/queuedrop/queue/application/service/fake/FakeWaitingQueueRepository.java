@@ -37,6 +37,8 @@ public class FakeWaitingQueueRepository implements WaitingQueueRepository {
     private final Set<Long> failingFindMeta = new HashSet<>();
     private final Set<Long> failingAdmit = new HashSet<>();
     private final List<String> calls = new ArrayList<>();
+    private RuntimeException findActiveFailure;
+    private RuntimeException removeExpiredFailure;
     private Long raceDropId;
     private Long raceUserId;
     private int saveMetaCount;
@@ -112,6 +114,9 @@ public class FakeWaitingQueueRepository implements WaitingQueueRepository {
     @Override
     public List<Long> findActiveDropIds(Instant now) {
         invocationCount++;
+        if (findActiveFailure != null) {
+            throw findActiveFailure;
+        }
         return activeDropIds.stream()
                 .filter(id -> metas.containsKey(id) && metas.get(id).closeAt().isAfter(now))
                 .toList();
@@ -120,6 +125,9 @@ public class FakeWaitingQueueRepository implements WaitingQueueRepository {
     @Override
     public void removeExpiredDrops(Instant now) {
         invocationCount++;
+        if (removeExpiredFailure != null) {
+            throw removeExpiredFailure;
+        }
         activeDropIds.removeIf(id -> metas.containsKey(id) && !metas.get(id).closeAt().isAfter(now));
     }
 
@@ -146,6 +154,16 @@ public class FakeWaitingQueueRepository implements WaitingQueueRepository {
     /** 해당 드로우의 findMeta 가 RuntimeException 을 던지게 한다 (Redis 장애 등 흉내) */
     public void failFindMetaFor(Long dropId) {
         failingFindMeta.add(dropId);
+    }
+
+    /** findActiveDropIds 가 이 예외를 던지게 한다 (null 이면 복구) */
+    public void failFindActiveDropIdsWith(RuntimeException failure) {
+        this.findActiveFailure = failure;
+    }
+
+    /** removeExpiredDrops 가 이 예외를 던지게 한다 (null 이면 복구) */
+    public void failRemoveExpiredDropsWith(RuntimeException failure) {
+        this.removeExpiredFailure = failure;
     }
 
     /** 해당 드로우의 admit 이 RuntimeException 을 던지게 한다 */

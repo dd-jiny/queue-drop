@@ -115,7 +115,8 @@ class CouponEventControllerTest {
                 Arguments.of("과거 시작 시각", body("봄 쿠폰", 100, "2000-01-01T00:00:00Z"), "issueStartAt"),
                 Arguments.of("시작 시각 누락", body("봄 쿠폰", 100, null), "issueStartAt"),
                 Arguments.of("빈 이름", body(" ", 100, future), "name"),
-                Arguments.of("이름 누락", body(null, 100, future), "name"));
+                Arguments.of("이름 누락", body(null, 100, future), "name"),
+                Arguments.of("이름 101자", body("a".repeat(101), 100, future), "name"));
     }
 
     @Nested
@@ -141,6 +142,24 @@ class CouponEventControllerTest {
             verify(eventService).register(captor.capture());
             assertThat(captor.getValue()).isEqualTo(new CouponEventRegisterCommand(
                     new Requester(7L, "ADMIN"), "봄 쿠폰", 100, FUTURE_START));
+        }
+
+        @Test
+        @DisplayName("[E-83] 이름 100자(경계)는 검증을 통과해 201, Command 에 이름이 그대로 담긴다")
+        void nameOfMaxLength() throws Exception {
+            // Given
+            String name = "가".repeat(100);
+            given(eventService.register(any())).willReturn(
+                    new CouponEventResult(1L, name, 100, 100L, FUTURE_START));
+
+            // When
+            ResultActions result = registerAsAdmin(body(name, 100, FUTURE_START.toString()));
+
+            // Then
+            result.andExpect(status().isCreated());
+            ArgumentCaptor<CouponEventRegisterCommand> captor = ArgumentCaptor.forClass(CouponEventRegisterCommand.class);
+            verify(eventService).register(captor.capture());
+            assertThat(captor.getValue().name()).isEqualTo(name);
         }
 
         @ParameterizedTest(name = "{0}")

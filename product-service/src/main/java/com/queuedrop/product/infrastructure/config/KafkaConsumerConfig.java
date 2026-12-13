@@ -3,12 +3,15 @@ package com.queuedrop.product.infrastructure.config;
 import com.queuedrop.common.error.ApplicationException;
 import com.queuedrop.product.application.exception.ProductErrorCode;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -19,7 +22,7 @@ import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
-import org.springframework.kafka.listener.ConsumerRecordRecoverer;
+import org.springframework.kafka.listener.ConsumerAwareRecordRecoverer;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.BackOff;
@@ -31,12 +34,16 @@ import org.springframework.util.backoff.FixedBackOff;
  * ApplicationException 전체를 not-retryable 로 등록하지 않는다 — 에러 코드로만 가른다 (E-30).
  * 커밋: ack-mode record 에서 recoverer 가 정상 반환하면 DefaultErrorHandler 의 ackAfterHandle(기본 true)로 컨테이너가
  * 그 레코드 오프셋을 바로 커밋한다. commitRecovered 는 MANUAL_IMMEDIATE 에서만 쓰이므로 설정하지 않는다.
+ * DLT 재발행은 JSON·bytes 둘 다 전용 producer 로 max.block.ms 5초를 준다 (E-50, coupon 과 같음) —
+ * 공통 producer 의 1초를 물려받으면 첫 DLT 전송이 메타데이터 대기로 실패해 재처리 루프에 들어갈 수 있다.
+ * DLT 적재 시 ERROR 로그를 남긴다 (Spring Kafka 가 남겨 주지 않는다).
  * Spring Kafka 4 의 기본 DLT 이름은 {topic}-dlt 라서, Topics.*_DLT({topic}.DLT) 로 보내도록 목적지를 명시한다.
  */
 @Slf4j
 @Configuration
 public class KafkaConsumerConfig implements DisposableBean {
 
+    static final long DLT_MAX_BLOCK_MS = 5_000L;
     static final long RETRY_INTERVAL_MS = 1_000L;
     static final long MAX_RETRIES = 3L;
     static final String DLT_SUFFIX = ".DLT";
@@ -44,26 +51,32 @@ public class KafkaConsumerConfig implements DisposableBean {
     private static final BackOff RETRY = new FixedBackOff(RETRY_INTERVAL_MS, MAX_RETRIES);
     private static final BackOff NO_RETRY = new FixedBackOff(0L, 0L);
 
-    /** 빈이 아니라서 Spring 이 닫지 않는다 → destroy() 에서 직접 닫는다 */
-    private DefaultKafkaProducerFactory<String, byte[]> bytesProducerFactory;
+    /** 둘 다 빈이 아니다 (KafkaTemplate·ProducerFactory 빈을 더 두면 Boot 자동 구성 빈이 빠진다) → destroy() 에서 닫는다 */
+    private DefaultKafkaProducerFactory<String, Object> dltJsonFactory;
+    private DefaultKafkaProducerFactory<String, byte[]> dltBytesFactory;
 
     @Bean
-    DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, Object> kafkaTemplate,
-                                          ProducerFactory<String, Object> producerFactory) {
-        // 값 타입 순서 매칭: 역직렬화 실패 레코드(byte[])는 원본 바이트 그대로, 나머지는 JSON 템플릿으로
+    DefaultErrorHandler kafkaErrorHandler(ProducerFactory<String, Object> producerFactory) {
+        Map<String, Object> config = new HashMap<>(producerFactory.getConfigurationProperties());
+        config.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, DLT_MAX_BLOCK_MS);
+        dltJsonFactory = new DefaultKafkaProducerFactory<>(config);              // 기존 직렬화 설정 그대로
+        dltBytesFactory = new DefaultKafkaProducerFactory<>(config, new StringSerializer(), new ByteArraySerializer());
+
+        // 값 타입 순서 매칭: 역직렬화 실패 레코드(byte[])는 원본 바이트 그대로, 나머지는 JSON
         Map<Class<?>, KafkaOperations<?, ?>> templates = new LinkedHashMap<>();
-        templates.put(byte[].class, bytesTemplate(producerFactory));
-        templates.put(Object.class, kafkaTemplate);
+        templates.put(byte[].class, new KafkaTemplate<>(dltBytesFactory));
+        templates.put(Object.class, new KafkaTemplate<>(dltJsonFactory));
 
         // {topic}.DLT, 원본과 같은 파티션 번호 (DLT 토픽은 원본과 같은 파티션 수로 만든다)
         var deadLetter = new DeadLetterPublishingRecoverer(templates,
                 (record, exception) -> new TopicPartition(record.topic() + DLT_SUFFIX, record.partition()));
-        ConsumerRecordRecoverer recoverer = (record, exception) -> {
+        ConsumerAwareRecordRecoverer dlt = loggingRecoverer(deadLetter);
+        ConsumerAwareRecordRecoverer recoverer = (record, consumer, exception) -> {
             if (isDropNotFound(exception)) {
                 logDropNotFound(record, exception);
                 return;                                   // 커밋 (DLT 로 보내지 않음)
             }
-            deadLetter.accept(record, exception);
+            dlt.accept(record, consumer, exception);
         };
 
         var handler = new DefaultErrorHandler(recoverer, RETRY);
@@ -89,20 +102,25 @@ public class KafkaConsumerConfig implements DisposableBean {
                 record.key(), exception);
     }
 
-    /**
-     * 기존 producer 설정을 복사해 value serializer 만 바꾼다.
-     * 빈으로 등록하지 않는다: KafkaTemplate·ProducerFactory 빈을 더 두면 Boot 자동 구성 빈이 빠진다.
-     */
-    private KafkaTemplate<String, byte[]> bytesTemplate(ProducerFactory<String, Object> producerFactory) {
-        bytesProducerFactory = new DefaultKafkaProducerFactory<>(
-                producerFactory.getConfigurationProperties(), new StringSerializer(), new ByteArraySerializer());
-        return new KafkaTemplate<>(bytesProducerFactory);
+    /** DLT 적재 ERROR 로그 — 로그를 남긴 뒤 원래 recoverer 에 위임한다 (역직렬화 실패도 같은 경로) */
+    private static ConsumerAwareRecordRecoverer loggingRecoverer(DeadLetterPublishingRecoverer delegate) {
+        return new ConsumerAwareRecordRecoverer() {
+            @Override
+            public void accept(ConsumerRecord<?, ?> record, Consumer<?, ?> consumer, Exception exception) {
+                log.error("DLT 적재 topic={} partition={} offset={} key={}",
+                        record.topic(), record.partition(), record.offset(), record.key(), exception);
+                delegate.accept(record, consumer, exception);
+            }
+        };
     }
 
     @Override
     public void destroy() {
-        if (bytesProducerFactory != null) {
-            bytesProducerFactory.destroy();
+        if (dltJsonFactory != null) {
+            dltJsonFactory.destroy();
+        }
+        if (dltBytesFactory != null) {
+            dltBytesFactory.destroy();
         }
     }
 }

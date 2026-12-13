@@ -1239,3 +1239,35 @@
   - 1 을 권장하되, 성능이 아니라 관측 명확성 때문이다.
 - **우선순위**: 낮음 — 측정 결과에 영향이 없었고 알림 체계가 아직 없다.
 - **영향 범위**: 위 5개 클래스, 메트릭 테스트, Grafana 대시보드 쿼리
+
+---
+
+## 보완(hardening) 분석·반영 — 2026-12-13
+
+0~8단계 완료 후 정합성·성능·테스트·인프라 4개 관점 전수 분석. 브랜치 `refactor/hardening`.
+
+### 이번에 반영한 기존 항목
+| 항목 | 반영 내용 |
+|------|-----------|
+| E-03 | queue-service Redis `timeout: 1s` |
+| E-12 / E-50 | entry·product DLT 전송 시 ERROR 로그, DLT 전용 producer(`max.block.ms` 5s) |
+| E-22 | gateway `connect-timeout` 1s, `response-timeout` 10s |
+| E-23 | 공개 경로 토큰 검증 실패 debug 로그 |
+| E-36 | queue `drop.created` 3회 재시도 후 DLT |
+| E-37 | `AdmissionService.admit()` 게이트·활성 드로우 조회·만료 정리를 예외 격리 |
+| E-62 | 내 쿠폰 조회 재정렬 제거, 이벤트명 일괄 조회 |
+| E-72 | gateway `acquire-timeout` 5s, 풀 대기 초과 → 503 `GATEWAY_UPSTREAM_BUSY` |
+
+### 새 항목
+- **E-77 Hikari `connection-timeout` 기본 30초** — 반영: user/entry/coupon/product 3초.
+- **E-78 queue·product producer `linger.ms` 미명시** — 미반영 (응답 경로 발행 아님, 영향 낮음).
+- **E-79 JVM 힙 상한과 컨테이너 한도** — P2/P4 로 앱 서비스는 반영됨. 인프라(Kafka)는 `KAFKA_HEAP_OPTS`·메모리 제한 추가.
+- **E-80 추첨 `markWon` 의 `IN (:userIds)` 바인드 수 한도(65535)** — 미반영. K 가 수만이 되면 `= ANY(:array)` 또는 분할. 관련: E-51.
+- **E-81 `drop_snapshots.status`·`draw_results` 스캔** — 현재 규모에서 불필요.
+- **E-82 gateway `max-connections` 는 호스트당 값** — 서비스 수평 확장 시 재조정 필요.
+- **E-83 보안 기본값** — 반영: JWT 비밀값·관리자 비밀번호 기본값 제거(미설정 시 기동 실패), 인프라 포트 `127.0.0.1` 바인딩, 쿠폰 이벤트명 `@Size(max=100)`.
+- **E-84 gateway 풀 대기 초과 예외가 reactor-netty 내부(shaded) 패키지 타입** — 버전 업 시 import 깨질 수 있음. 업그레이드 때 확인.
+- **E-85 gateway Prometheus 미노출** — gateway actuator 에 prometheus 노출 후 scrape 타깃 추가 필요.
+
+### 사용자 결정 대기
+E-34(입장 배치와 잔여 정원), E-58(쿠폰 재초기화 DB 발급 건수 가드), E-29, E-59.

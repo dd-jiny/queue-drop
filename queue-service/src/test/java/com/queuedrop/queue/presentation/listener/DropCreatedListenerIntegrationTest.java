@@ -50,6 +50,12 @@ class DropCreatedListenerIntegrationTest {
         NewTopic dropCreatedTopic() {
             return TopicBuilder.name(Topics.DROP_CREATED).partitions(1).replicas(1).build();
         }
+
+        /** 실패 메시지 목적지 (E-36). 원본과 같은 파티션 수 */
+        @Bean
+        NewTopic dropCreatedDltTopic() {
+            return TopicBuilder.name(Topics.DROP_CREATED_DLT).partitions(1).replicas(1).build();
+        }
     }
 
     @Autowired KafkaTemplate<String, Object> kafkaTemplate;

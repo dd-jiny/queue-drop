@@ -69,15 +69,15 @@ class AdminBootstrapIntegrationTest {
 
         // When: 같은 DB 를 바라보는 애플리케이션을 한 번 더 기동 (재배포·재시작 재현)
         try (ConfigurableApplicationContext restarted = new SpringApplicationBuilder(UserServiceApplication.class)
-                .properties(
-                        "spring.main.web-application-type=none",
-                        "spring.datasource.url=" + postgres.getJdbcUrl(),
-                        "spring.datasource.username=" + postgres.getUsername(),
-                        "spring.datasource.password=" + postgres.getPassword(),
-                        "queuedrop.admin.email=" + ADMIN_EMAIL,
-                        "queuedrop.admin.password=" + ADMIN_PASSWORD,
-                        "queuedrop.admin.nickname=admin")
-                .run()) {
+                // 명령행 인자로 준다 — builder.properties() 는 기본 속성(최하위)이라 application.yml 의 localhost DB 에 밀린다
+                .run(
+                        "--spring.main.web-application-type=none",
+                        "--spring.datasource.url=" + postgres.getJdbcUrl(),
+                        "--spring.datasource.username=" + postgres.getUsername(),
+                        "--spring.datasource.password=" + postgres.getPassword(),
+                        "--queuedrop.admin.email=" + ADMIN_EMAIL,
+                        "--queuedrop.admin.password=" + ADMIN_PASSWORD,
+                        "--queuedrop.admin.nickname=admin")) {
             // Then: 재기동이 실패하지 않는다
             assertThat(restarted.isActive()).isTrue();
         }

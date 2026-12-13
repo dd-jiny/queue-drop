@@ -187,4 +187,69 @@ class AdmissionServiceTest {
         assertThat(admitted).isZero();
         assertThat(queueRepository.tokenHolders(OPEN_DROP)).isEmpty();
     }
+
+    @Test
+    @DisplayName("[E-37] 게이트(Redis) 조회가 예외를 던지면 0 을 반환하고 예외를 밖으로 던지지 않으며, 복구 후 다음 주기는 정상 입장한다")
+    void gateFailureSkipsCycleAndSchedulingContinues() {
+        // Given
+        queueRepository.givenMeta(meta(OPEN_DROP, "2026-11-16T10:00:00Z", "2026-11-16T12:00:00Z"));
+        queueRepository.givenWaiting(OPEN_DROP, 100L, 101L);
+        schedulerGate.failWith(new IllegalStateException("redis down (테스트 주입)"));
+
+        // When — 장애 주기
+        int failedCycle = admissionService.admit();
+
+        // Then
+        assertThat(failedCycle).isZero();
+        assertThat(queueRepository.tokenHolders(OPEN_DROP)).isEmpty();
+        assertThat(queueRepository.waitingUsers(OPEN_DROP)).containsExactly(100L, 101L);
+
+        // When — 복구 후 다음 주기
+        schedulerGate.failWith(null);
+        int nextCycle = admissionService.admit();
+
+        // Then
+        assertThat(nextCycle).isEqualTo(2);
+        assertThat(queueRepository.tokenHolders(OPEN_DROP)).containsExactlyInAnyOrder(100L, 101L);
+    }
+
+    @Test
+    @DisplayName("[E-37] 활성 드로우 조회가 예외를 던지면 0 을 반환하고 입장하지 않으며, 복구 후 다음 주기는 정상 입장한다")
+    void findActiveDropIdsFailureSkipsCycle() {
+        // Given
+        queueRepository.givenMeta(meta(OPEN_DROP, "2026-11-16T10:00:00Z", "2026-11-16T12:00:00Z"));
+        queueRepository.givenWaiting(OPEN_DROP, 100L);
+        queueRepository.failFindActiveDropIdsWith(new IllegalStateException("redis down (테스트 주입)"));
+
+        // When
+        int failedCycle = admissionService.admit();
+
+        // Then
+        assertThat(failedCycle).isZero();
+        assertThat(queueRepository.admitCalls()).isEmpty();
+
+        // When — 복구
+        queueRepository.failFindActiveDropIdsWith(null);
+        int nextCycle = admissionService.admit();
+
+        // Then
+        assertThat(nextCycle).isEqualTo(1);
+        assertThat(queueRepository.tokenHolders(OPEN_DROP)).containsExactly(100L);
+    }
+
+    @Test
+    @DisplayName("[E-37] 만료 드로우 정리가 실패해도 이번 주기의 입장은 진행된다")
+    void removeExpiredFailureDoesNotBlockAdmission() {
+        // Given
+        queueRepository.givenMeta(meta(OPEN_DROP, "2026-11-16T10:00:00Z", "2026-11-16T12:00:00Z"));
+        queueRepository.givenWaiting(OPEN_DROP, 100L, 101L, 102L);
+        queueRepository.failRemoveExpiredDropsWith(new IllegalStateException("redis down (테스트 주입)"));
+
+        // When
+        int admitted = admissionService.admit();
+
+        // Then — batch 2 만큼 입장
+        assertThat(admitted).isEqualTo(BATCH_SIZE);
+        assertThat(queueRepository.tokenHolders(OPEN_DROP)).containsExactlyInAnyOrder(100L, 101L);
+    }
 }
